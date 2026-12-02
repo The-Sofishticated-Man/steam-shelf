@@ -15,14 +15,35 @@ if not getattr(sys, 'frozen', False):
 
 from gui.main_window import SteamShelfGUI
 
+def _steam_running() -> bool:
+    out = subprocess.run(["tasklist", "/fi", "imagename eq steam.exe", "/nh"], capture_output=True, text=True).stdout
+    return "steam.exe" in out.lower()
+
 def kill_steam_process():
-    """Kill the Steam process if it's running."""
+    """Close Steam so it doesn't overwrite shortcuts.vdf when it exits.
+
+    Steam is asked to shut down properly first (it saves its state); only if it is still running after
+    20 seconds is it force-closed.
+    """
+    import time
     try:
-        subprocess.run(["taskkill", "/f", "/im", "steam.exe"], 
-                      capture_output=True, check=False)
-        print("Steam process killed (if it was running)")
+        if not _steam_running():
+            return
+        try:
+            from core.utils.steam_path import get_steam_path_or_fallback
+            subprocess.Popen([str(Path(get_steam_path_or_fallback()) / "steam.exe"), "-shutdown"])
+            print("Asked Steam to shut down...")
+            for _ in range(40):
+                time.sleep(0.5)
+                if not _steam_running():
+                    print("Steam closed")
+                    return
+        except Exception as e:
+            print(f"Couldn't ask Steam to shut down: {e}")
+        subprocess.run(["taskkill", "/f", "/im", "steam.exe"], capture_output=True, check=False)
+        print("Steam force-closed")
     except Exception as killing_steam_error:
-        print(f"Error killing Steam process: {killing_steam_error}")
+        print(f"Error closing Steam: {killing_steam_error}")
 
 if __name__ == "__main__":
     kill_steam_process()

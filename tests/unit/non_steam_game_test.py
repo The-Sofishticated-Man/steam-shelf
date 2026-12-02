@@ -97,11 +97,12 @@ class TestNonSteamGame:
         
         assert game.appid == 987654321
         assert game.AppName == "Test Game"
-        assert game.Exe == str(candidate.exe_path)  # Use str() for cross-platform compatibility
-        assert game.StartDir == str(candidate.start_dir)
+        # Quoted, as Steam writes them (paths with spaces must launch); the exe is also the icon.
+        assert game.Exe == f'"{candidate.exe_path}"'
+        assert game.StartDir == f'"{candidate.start_dir}"'
+        assert game.icon == str(candidate.exe_path)
         
         # Should have default values for other fields
-        assert game.icon == ""
         assert game.IsHidden == 0
         assert game.AllowOverlay == 1
     

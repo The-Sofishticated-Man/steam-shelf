@@ -33,13 +33,45 @@ class SteamImageClient:
         "capsule_616x353.jpg": ".jpg"
     }
     
+    # Newer games keep their artwork under hashed paths that the fixed names above don't reach; Steam's store
+    # service lists the exact current files. Image type -> store asset keys, best first.
+    STORE_ASSETS = {
+        "library_600x900_2x.jpg": ("library_capsule_2x", "library_capsule"),
+        "library_hero.jpg": ("library_hero_2x", "library_hero"),
+        "capsule_616x353.jpg": ("header_2x", "main_capsule_2x", "header", "main_capsule"),
+    }
+    STORE_ITEMS_URL = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/"
+    STORE_ASSET_BASE = "https://shared.cloudflare.steamstatic.com/store_item_assets/"
+
     def __init__(self, save_path: Path = None):
         """Initialize the image client.
-        
+
         Args:
             save_path: path where to save game images
         """
         self.save_path = save_path or Path.cwd() / "images"
+        self._asset_cache = {}
+
+    def _store_asset_urls(self, game_id: int) -> dict:
+        """Current artwork URLs for a game from Steam's store service, as {image type: [urls]}. Empty on failure."""
+        if game_id in self._asset_cache:
+            return self._asset_cache[game_id]
+        urls = {}
+        try:
+            import json
+            q = {"ids": [{"appid": int(game_id)}], "context": {"language": "english", "country_code": "US"},
+                 "data_request": {"include_assets": True}}
+            r = requests.get(self.STORE_ITEMS_URL, params={"input_json": json.dumps(q)}, timeout=15)
+            r.raise_for_status()
+            assets = (r.json()["response"]["store_items"][0].get("assets") or {})
+            fmt = assets.get("asset_url_format")
+            if fmt:
+                for img_type, keys in self.STORE_ASSETS.items():
+                    urls[img_type] = [self.STORE_ASSET_BASE + fmt.replace("${FILENAME}", assets[k]) for k in keys if assets.get(k)]
+        except Exception as e:
+            print(f"Store asset lookup failed for {game_id}: {e}")
+        self._asset_cache[game_id] = urls
+        return urls
     
     def save_images_from_id(self, game_id: int, shortcut_id: int = None, progress_callback=None):
         """Download and save Steam game images.
@@ -78,10 +110,12 @@ class SteamImageClient:
             file_id: ID to use for file naming (shortcut app ID)
             save_path: Directory to save the image
         """
-        # Try each CDN URL as a fallback
-        for base_url in self.STEAM_GAME_IMAGE_CDNS:
+        # Current store artwork first, then the classic fixed file names on each CDN.
+        urls = self._store_asset_urls(game_id).get(img_type, []) if img_type in self.STORE_ASSETS else []
+        urls += [f"{base}steam/apps/{game_id}/{img_type}" for base in self.STEAM_GAME_IMAGE_CDNS]
+        for url in urls:
+            base_url = url
             try:
-                url = f"{base_url}steam/apps/{game_id}/{img_type}"
                 print(f"Requesting {url}")
 
                 # try to download the image
