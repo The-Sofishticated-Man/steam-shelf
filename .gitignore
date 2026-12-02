@@ -5,4 +5,6 @@ venv/
 steam.db
 build/
 dist/
+*.spec.venv/
+.venv/
 *.spec

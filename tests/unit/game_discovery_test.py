@@ -42,7 +42,7 @@ def validator():
 @pytest.fixture
 def discovery_service(steam_db, validator):
     """Create a GameDiscoveryService instance."""
-    return GameDiscoveryService(steam_db, validator)
+    return GameDiscoveryService(steam_db, validator, require_steam_match=True)
 
 
 @pytest.fixture
@@ -90,7 +90,7 @@ class TestGameDiscoveryService:
     
     def test_init(self, steam_db, validator):
         """Test GameDiscoveryService initialization."""
-        service = GameDiscoveryService(steam_db, validator)
+        service = GameDiscoveryService(steam_db, validator, require_steam_match=True)
         
         assert service.steam_db == steam_db
         assert service.validator == validator
@@ -99,7 +99,7 @@ class TestGameDiscoveryService:
     def test_init_with_added_games(self, steam_db, validator):
         """Test GameDiscoveryService initialization with pre-added games."""
         added_games = {"Game 1", "Game 2"}
-        service = GameDiscoveryService(steam_db, validator, added_games)
+        service = GameDiscoveryService(steam_db, validator, added_games, require_steam_match=True)
         
         assert service.games_already_added == added_games
     
@@ -169,7 +169,7 @@ class TestGameDiscoveryService:
     def test_discover_games_skips_already_added(self, steam_db, validator, test_game_structure):
         """Test that discovery skips already added games."""
         added_games = {"Test Game"}
-        service = GameDiscoveryService(steam_db, validator, added_games)
+        service = GameDiscoveryService(steam_db, validator, added_games, require_steam_match=True)
         
         candidates = service.discover_games_from_directory(test_game_structure)
         
@@ -268,7 +268,7 @@ class TestPrivateMethods:
     def test_process_directory_already_added(self, steam_db, validator, tmp_path):
         """Test processing directory that's already added."""
         added_games = {"Test Game"}
-        service = GameDiscoveryService(steam_db, validator, added_games)
+        service = GameDiscoveryService(steam_db, validator, added_games, require_steam_match=True)
         
         game_dir = tmp_path / "Test Game"
         game_dir.mkdir()
@@ -340,3 +340,81 @@ class TestEdgeCases:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+# --- Improvements: unknown games kept, single game folders, smarter executable choice -------------------
+from core.services.steam_db_utils import clean_game_name, pick_best_match
+
+
+def _make(path, size=10):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * size)
+    return path
+
+
+def test_unknown_game_is_kept_without_steam_id(steam_db, validator, tmp_path):
+    """By default a game that isn't on the Steam store is still found, just without artwork."""
+    _make(tmp_path / "lib" / "My Homebrew Game" / "Homebrew.exe")
+    service = GameDiscoveryService(steam_db, validator)
+    found = service.discover_games_from_directory(tmp_path / "lib")
+    assert len(found) == 1 and found[0].steam_id is None and found[0].confirmed is False
+    assert found[0].name == "My Homebrew Game"
+
+
+def test_single_game_folder_is_one_game(steam_db, validator, tmp_path):
+    """Picking a game's own folder finds that game, not its subfolders."""
+    game = tmp_path / "Some Game"
+    _make(game / "SomeGame.exe", 5000)
+    _make(game / "data" / "tool.exe")
+    _make(game / "redist" / "vc_redist.x64.exe")
+    found = GameDiscoveryService(steam_db, validator).discover_games_from_directory(game)
+    assert [c.exe_path.name for c in found] == ["SomeGame.exe"]
+
+
+def test_unreal_layout_prefers_the_top_launcher(steam_db, validator, tmp_path):
+    game = tmp_path / "lib" / "Cool Shooter"
+    _make(game / "CoolShooter.exe", 300_000)
+    _make(game / "CoolShooter" / "Binaries" / "Win64" / "CoolShooter-Win64-Shipping.exe", 90_000_000)
+    _make(game / "Engine" / "Binaries" / "ThirdParty" / "CrashReportClient.exe")
+    found = GameDiscoveryService(steam_db, validator).discover_games_from_directory(tmp_path / "lib")
+    assert found[0].exe_path.name == "CoolShooter.exe"
+
+
+def test_already_added_by_exe_path(steam_db, validator, tmp_path):
+    exe = _make(tmp_path / "lib" / "Folder Name" / "Thing.exe")
+    service = GameDiscoveryService(steam_db, validator, added_games={f'"{exe.resolve()}"'})
+    assert service.discover_games_from_directory(tmp_path / "lib") == []
+
+
+def test_name_keyword_does_not_hide_the_game(validator, tmp_path):
+    exe = _make(tmp_path / "Crash Bandicoot" / "CrashBandicoot.exe")
+    assert validator.find_executables(tmp_path / "Crash Bandicoot") == [exe]
+
+
+def test_clean_game_name():
+    assert clean_game_name("Hades_II_v1.0.3 [Win64]") == "Hades II"
+    assert clean_game_name("The.Witcher.3.Wild.Hunt.GOTY") == "The Witcher 3 Wild Hunt"
+    assert clean_game_name("Half-Life 2 (Build 9087)") == "Half-Life 2"
+
+
+def test_pick_best_match():
+    items = [(1145350, "Hades II"), (1145360, "Hades"), (2950840, "Hades II Original Soundtrack")]
+    assert pick_best_match("Hades", items) == (1145360, "Hades")
+    assert pick_best_match("Hades II", items) == (1145350, "Hades II")
+    assert pick_best_match("The Witcher 3 Wild Hunt", [(292030, "The Witcher® 3: Wild Hunt")]) == (292030, "The Witcher® 3: Wild Hunt")
+    assert pick_best_match("Totally Different", items) is None
+
+
+def test_pick_best_match_longer_titles():
+    assert pick_best_match("Shadow Of War", [(356190, "Middle-earth™: Shadow of War™"), (716270, "Middle-earth™: Shadow of War™ Expansion Pass")]) == (356190, "Middle-earth™: Shadow of War™")
+    assert pick_best_match("The Witcher 3", [(292030, "The Witcher 3: Wild Hunt – Remastered"), (5006530, "The Witcher 3: Wild Hunt – Songs of the Past")]) == (292030, "The Witcher 3: Wild Hunt – Remastered")
+    assert clean_game_name("ShadowOfWar") == "Shadow Of War"
+    assert clean_game_name("XCom2") == "XCom2"
+
+
+def test_pick_best_match_store_order_and_tools():
+    items = [(292030, "The Witcher 3: Wild Hunt – Remastered"), (5006530, "The Witcher 3: Wild Hunt – Songs of the Past"),
+             (2684660, "The Witcher 3 REDkit")]
+    assert pick_best_match("The Witcher 3", items)[0] == 292030
+    gladius = [(489630, "Warhammer 40,000: Gladius - Relics of War"), (1239450, "Warhammer 40,000: Gladius - T'au")]
+    assert pick_best_match("Warhammer 40000 Gladius - Relics of War", gladius)[0] == 489630
+    assert clean_game_name("SteamVR") == "Steam VR"

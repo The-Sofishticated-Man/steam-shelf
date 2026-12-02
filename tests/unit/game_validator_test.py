@@ -38,8 +38,10 @@ class TestGameValidator:
         blacklisted_exes = {"setup"}
         validator = GameValidator(blacklisted_dirs, blacklisted_exes)
         
-        assert validator.blacklisted_dirs == blacklisted_dirs
-        assert validator.blacklisted_exes == blacklisted_exes
+        # Given names are added on top of the built-in lists.
+        assert blacklisted_dirs <= validator.blacklisted_dirs
+        assert blacklisted_exes <= validator.blacklisted_exes
+        assert "_commonredist" in validator.blacklisted_dirs and "unins0" in validator.blacklisted_exes
     
     def test_is_valid_directory_valid(self, validator, tmp_path):
         """Test valid directory detection."""

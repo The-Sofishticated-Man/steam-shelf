@@ -9,8 +9,14 @@ from core.utils.steam_path import get_steam_path_or_fallback
 from core.utils.vdf_serializer import VDFSerializer
 from core.services.steam_db_utils import SteamDatabase
 
+# Extra names on top of GameValidator's built-in lists (installers, redistributables, crash reporters...).
 BLACKLISTED_DIRECTORIES = {"steam"}
 BLACKLISTED_EXECUTABLES = {"uninstall", "setup", "update"}
+
+
+def already_added(games) -> set:
+    """Names and executable paths of games already in Steam, for the duplicate check."""
+    return {g.AppName for g in games} | {str(g.Exe) for g in games if g.Exe}
 
 class NonSteamGameRepository:
     """Repository for managing non-Steam games.
@@ -50,7 +56,7 @@ class NonSteamGameRepository:
             self.load_games_from_vdf(self.shortcuts_vdf_path)
         else:
             print("No shortcuts.vdf file found, defaulting to empty repo")
-        games_already_added = {game.AppName for game in self.games}
+        games_already_added = already_added(self.games)
         self.discovery_service = discovery_service or GameDiscoveryService(
             SteamDatabase(), 
             self.validator,
@@ -123,7 +129,9 @@ class NonSteamGameRepository:
         # Use candidates to get Steam IDs for image downloading
         total_games = len(self.game_candidates)
         for i, candidate in enumerate(self.game_candidates):
-            # All candidates should have Steam IDs since discovery requires them
+            if not candidate.steam_id:
+                print(f"No Steam match for {candidate.name}: no artwork downloaded")
+                continue
             print(f"Downloading images for {candidate.name} (Steam ID: {candidate.steam_id}, Shortcut ID: {candidate.shortcut_id})")
             
             # Create per-game progress callback if main callback exists

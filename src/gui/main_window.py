@@ -107,11 +107,9 @@ class SteamShelfGUI:
         from core.services.game_discovery import GameDiscoveryService
         from core.services.game_validator import GameValidator
         
-        games_already_added = {game.AppName for game in self.steam_repo.games}
-        validator = GameValidator(
-            {"steam"},  # BLACKLISTED_DIRECTORIES
-            {"uninstall", "setup", "update"}  # BLACKLISTED_EXECUTABLES
-        )
+        from core.models.repository import already_added, BLACKLISTED_DIRECTORIES, BLACKLISTED_EXECUTABLES
+        games_already_added = already_added(self.steam_repo.games)
+        validator = GameValidator(BLACKLISTED_DIRECTORIES, BLACKLISTED_EXECUTABLES)
         
         self.steam_repo.discovery_service = GameDiscoveryService(
             self.steam_db,  # Use our synced database

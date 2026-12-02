@@ -43,11 +43,13 @@ class NonSteamGame:
     @classmethod
     def from_candidate(cls, candidate):
         """Create a NonSteamGame from a GameCandidate."""
+        # Quoted, as Steam itself writes them, so paths with spaces launch; the exe doubles as the icon.
         return cls(
             id=candidate.shortcut_id,  # Use shortcut_id for the non-Steam game app ID
             name=candidate.name,
-            exe=str(candidate.exe_path),
-            dir=str(candidate.start_dir)
+            exe=f'"{candidate.exe_path}"',
+            dir=f'"{candidate.start_dir}"',
+            icon=str(candidate.exe_path),
         )
     
     def __str__(self):
